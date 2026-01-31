@@ -21,6 +21,7 @@ from x1.bot.ai.trading_strategy import TradingStrategy
 from x1.bot.notification.notification_manager import TelegramMessageQueue
 from x1.bot.utils import constants
 from x1.bot.utils.LoggerWrapper import LoggerWrapper
+from x1.bot.utils.constants import Constants
 
 
 class StrategyManager:
@@ -229,7 +230,7 @@ class StrategyManager:
                         # Log với reduce info
                         reduce = strategy.config.get('reduce', 0)
                         reduce_str = f" (Reduce {reduce}%/min)" if reduce > 0 else ""
-                        if constants.DEBUG_LOG:
+                        if Constants.DEBUG_LOG:
                             self.log.d(self.tag,
                                    f"📤 {symbol}: Strategy {strategy.strategy_id} exited "
                                    f"({exit_result['reason']}){reduce_str}"

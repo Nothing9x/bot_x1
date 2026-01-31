@@ -13,15 +13,18 @@ UPDATE:
 """
 
 import asyncio
-import traceback
-from typing import List, Dict
 import json
 import os
+import traceback
 from datetime import datetime
+from typing import List, Dict
 
+from x1.bot.ai.strategy_manager import StrategyManager
 from x1.bot.database.database_models import Trade, TradeStatusEnum, DatabaseManager, BotConfig, DirectionEnum, \
     BacktestResult, TradeModeEnum
-from x1.bot.ai.strategy_manager import StrategyManager
+from x1.bot.exchange.position.gate_position_socket import GatePositionSocket
+from x1.bot.exchange.trade.gate_trade_client import GateTradeClient
+from x1.bot.model.symbol import Symbol
 from x1.bot.trading.trading_bot import TradingBot
 
 
@@ -33,8 +36,8 @@ class BotManager:
     - Monitor và báo cáo performance
     """
 
-    def __init__(self, db_manager: DatabaseManager, strategy_manager: StrategyManager,
-                 log, tele_message, exchange=None, chat_id="", config_folder="config"):
+    def __init__(self, db_manager: DatabaseManager, strategy_manager: StrategyManager, symbols: List[Symbol],
+                 log, tele_message, exchange=None, chat_id="", config_folder="x1/bot/config"):
         self.tag = "BotManager"
         self.db_manager = db_manager
         self.strategy_manager = strategy_manager
@@ -43,6 +46,7 @@ class BotManager:
         self.exchange = exchange
         self.chat_id = chat_id
         self.config_folder = config_folder
+        self.symbols = symbols
 
         # Active bots
         self.bots: List[TradingBot] = []
@@ -63,7 +67,7 @@ class BotManager:
             self.log.i(self.tag, "🤖 Initializing BotManager...")
 
             # Load existing bots from database
-            await self.load_bots_from_db()
+            # await self.load_bots_from_db()
 
             # ✨ NEW: Load real bots từ config files
             await self.load_real_bots_from_config()
@@ -148,9 +152,7 @@ class BotManager:
                 real_chat_id = existing_bot.chat_id or self.chat_id
 
                 # ✨ NEW: Tạo trade client và position socket cho real bot
-                trade_client, position_socket = await self._create_trade_clients(
-                    existing_bot, account_config
-                )
+                trade_client, position_socket = await self._create_trade_clients(existing_bot)
 
                 bot = TradingBot(
                     bot_config=existing_bot,
@@ -160,12 +162,13 @@ class BotManager:
                     exchange=self.exchange,
                     chat_id=real_chat_id,
                     trade_client=trade_client,
-                    position_socket=position_socket
+                    position_socket=position_socket,
+                    symbols=self.symbols
                 )
                 self.bots.append(bot)
 
                 # Start trade client
-                await bot.start()
+                await bot.start_trading_bot()
         else:
             # Create new real bot
             bot_config = self._create_real_bot_config(
@@ -179,9 +182,7 @@ class BotManager:
                 real_chat_id = bot_config.chat_id or self.chat_id
 
                 # ✨ NEW: Tạo trade client và position socket cho real bot
-                trade_client, position_socket = await self._create_trade_clients(
-                    bot_config, account_config
-                )
+                trade_client, position_socket = await self._create_trade_clients(bot_config)
 
                 bot = TradingBot(
                     bot_config=bot_config,
@@ -191,46 +192,39 @@ class BotManager:
                     exchange=self.exchange,
                     chat_id=real_chat_id,
                     trade_client=trade_client,
-                    position_socket=position_socket
+                    position_socket=position_socket,
+                    symbols=self.symbols
                 )
                 self.bots.append(bot)
 
                 # Start trade client
-                await bot.start()
+                await bot.start_trading_bot()
 
                 self.log.i(self.tag, f"✅ Created new real bot: {bot_name}")
 
                 # Send notification
                 await self._send_real_bot_created_notification(bot_config, best_sim_bot)
 
-    async def _create_trade_clients(self, bot_config: BotConfig, account_config: dict):
+    async def _create_trade_clients(self, bot_config: BotConfig):
         """
         Tạo GateTradeClient và GatePositionSocket cho real bot
         BotConfig đã có đủ thông tin từ database
         """
         try:
-            from x1.bot.exchange.trade.gate_trade_client import GateTradeClient
-            from x1.bot.exchange.position.gate_position_socket import GatePositionSocket
-
-            # Tạo trade client - dùng BotConfig trực tiếp
             trade_client = GateTradeClient(
                 bot=bot_config,
                 telegramMessage=self.tele_message,
                 log=self.log,
                 trade_callback=lambda connected: self.log.i(self.tag, f"Trade client connected: {connected}")
             )
-
-            # Tạo position socket với callback
-            async def position_callback_wrapper(symbol, order_response, position_response):
-                for bot in self.bots:
-                    if bot.bot_config_id == bot_config.id:
-                        await bot.on_position_update(symbol, order_response, position_response)
-                        break
+            position_callback = lambda symbol, order_resp, pos_resp: self._position_callback_wrapper(
+                symbol, order_resp, pos_resp
+            )
 
             position_socket = GatePositionSocket(
                 bot=bot_config,
                 log=self.log,
-                position_callback=position_callback_wrapper,
+                position_callback=position_callback,
                 trade_callback=lambda connected: self.log.i(self.tag, f"Position socket connected: {connected}")
             )
 
@@ -243,6 +237,15 @@ class BotManager:
         except Exception as e:
             self.log.e(self.tag, f"Error creating trade clients: {e}\n{traceback.format_exc()}")
             return None, None
+
+    async def _position_callback_wrapper(self, symbol, order_response, position_response):
+        """Handle position update"""
+        try:
+            for bot in self.bots:
+                await bot.on_position_update(symbol, order_response, position_response)
+                break
+        except Exception as e:
+            self.log.e(self.tag, f"Error in position callback: {e}")
 
     def _get_best_simulated_bot(self, session, direction: str) -> BotConfig:
         """Lấy best simulated bot theo direction"""
@@ -428,7 +431,7 @@ class BotManager:
                 is_real_mode = bot_config.trade_mode == TradeModeEnum.REAL
 
                 if is_real and has_api_key and is_real_mode:
-                    trade_client, position_socket = await self._create_trade_clients(bot_config, {})
+                    trade_client, position_socket = await self._create_trade_clients(bot_config)
                     if trade_client:
                         self.log.i(self.tag, f"✅ Created trade client for real bot: {bot_config.name}")
                     else:
@@ -444,13 +447,14 @@ class BotManager:
                     exchange=self.exchange,
                     chat_id=bot_chat_id,
                     trade_client=trade_client,
-                    position_socket=position_socket
+                    position_socket=position_socket,
+                    symbols=self.symbols
                 )
                 self.bots.append(bot)
 
                 # Start real bot
                 if trade_client:
-                    await bot.start()
+                    await bot.start_trading_bot()
 
             session.close()
 
@@ -567,7 +571,8 @@ class BotManager:
                 log=self.log,
                 tele_message=self.tele_message,
                 exchange=self.exchange,
-                chat_id=self.chat_id
+                chat_id=self.chat_id,
+                symbols = self.symbols
             )
 
             self.bots.append(bot)

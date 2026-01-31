@@ -9,7 +9,10 @@ Socket Factory
 from typing import List
 
 from x1.bot.config.exchange_config import ExchangeConfig, ExchangeType
+from x1.bot.market.gate_socket import GateSocket
 from x1.bot.market.i_market_socket import IMarketSocket
+from x1.bot.market.mexc_socket import MexcSocket
+from x1.bot.market.mexc_symbols import init_mexc_symbols
 from x1.bot.model.symbol import Symbol
 from x1.bot.notification.notification_manager import TelegramMessageQueue
 from x1.bot.utils.LoggerWrapper import LoggerWrapper
@@ -45,7 +48,6 @@ class SocketFactory:
             exchange = ExchangeConfig.EXCHANGE
 
         if exchange == ExchangeType.MEXC:
-            from x1.bot.market.mexc_socket import MexcSocket
             return MexcSocket(
                 log=log,
                 proxy=proxy,
@@ -53,7 +55,6 @@ class SocketFactory:
                 chat_id=chat_id
             )
         elif exchange == ExchangeType.GATE:
-            from x1.bot.market.gate_socket import GateSocket
             return GateSocket(
                 log=log,
                 proxy=proxy,
@@ -65,7 +66,7 @@ class SocketFactory:
             raise ValueError(f"Unknown exchange type: {exchange}")
 
     @staticmethod
-    def init_symbols(log: LoggerWrapper, exchange: ExchangeType = None) -> List[Symbol]:
+    def init_symbols(log: LoggerWrapper, exchange: ExchangeType = ExchangeType.GATE) -> List[Symbol]:
         """
         Lấy danh sách symbols từ exchange
 
@@ -80,15 +81,9 @@ class SocketFactory:
             exchange = ExchangeConfig.EXCHANGE
 
         if exchange == ExchangeType.MEXC:
-            from x1.bot.market.mexc_symbols import init_mexc_symbols
             return init_mexc_symbols(log=log, proxy=ExchangeConfig.PROXY)
-
         elif exchange == ExchangeType.GATE:
-            from x1.bot.market.gate_socket import GateSocket
-            return GateSocket.init_gate_symbols(
-                log=log,
-                testnet=ExchangeConfig.GATE_TESTNET
-            )
+            return GateSocket.init_gate_symbols(log=log, testnet=ExchangeConfig.GATE_TESTNET)
         else:
             raise ValueError(f"Unknown exchange type: {exchange}")
 

@@ -18,9 +18,9 @@ from gate_api.exceptions import GateApiException, ApiException
 from urllib3 import make_headers
 
 from x1.bot.database.database_models import BotConfig
-from x1.bot.notification.notification_manager import TelegramMessageQueue
 from x1.bot.exchange.trade.i_trade_client import ITradeClient
 from x1.bot.exchange.trade.trade_side import TradeSide
+from x1.bot.notification.notification_manager import TelegramMessageQueue
 from x1.bot.utils import Utils
 from x1.bot.utils.LoggerWrapper import LoggerWrapper
 
@@ -29,7 +29,7 @@ RULE_MAP = {">=": 1, "<=": 2}
 
 class GateTradeClient(ITradeClient):
     HOST = "https://api.gate.io/api/v4"
-    TEST_NET_HOST = "https://fx-api-testnet.gateio.ws/api/v4"
+    TEST_NET_HOST = "https://api-testnet.gateapi.io/api/v4"
     IS_DEV = False
 
     DEFAULT_SETTLE = "usdt"
@@ -55,7 +55,7 @@ class GateTradeClient(ITradeClient):
         api_key = getattr(bot, 'api_key', '') or ''
         api_secret = getattr(bot, 'api_secret', '') or ''
         proxy = getattr(bot, 'proxy', '') or ''
-
+        self.log.i(self.tag, f"API key: {api_key}, Secret key: {api_secret}")
         if self.IS_DEV:
             cfg = gate_api.Configuration(host=self.TEST_NET_HOST,
                                          key=api_key,
@@ -299,27 +299,26 @@ class GateTradeClient(ITradeClient):
                 self._get_chat_id()
             )
 
-            if self._get_auto_place_sl_market():
-                try:
-                    order = gate_api.FuturesOrder(
-                        contract=contract,
-                        size=0,
-                        price="0",
-                        tif="ioc",
-                        reduce_only=True,
-                        auto_size="close_long" if is_long else "close_short",
-                        text="t-close-exchange",
-                    )
-                    res = await asyncio.get_event_loop().run_in_executor(
-                        None, lambda: self._fapi.create_futures_order(self.DEFAULT_SETTLE, order)
-                    )
-                    self.log.e(self.tag, f"✅ Retry place SL succeeded: closed position at exchange. Order ID: {res.id}")
-                    await self.tele.send_message(f"✅ Retry place SL succeeded: closed position at exchange.",
-                                                 self._get_chat_id())
-                    return res.id
-                except Exception as ex:
-                    self.log.e(self.tag, f"❌ Retry close exchange failed: {ex}")
-                    await self.tele.send_message(f"❌ Retry close exchange failed: {ex}", self._get_chat_id())
+            try:
+                order = gate_api.FuturesOrder(
+                    contract=contract,
+                    size=0,
+                    price="0",
+                    tif="ioc",
+                    reduce_only=True,
+                    auto_size="close_long" if is_long else "close_short",
+                    text="t-close-exchange",
+                )
+                res = await asyncio.get_event_loop().run_in_executor(
+                    None, lambda: self._fapi.create_futures_order(self.DEFAULT_SETTLE, order)
+                )
+                self.log.e(self.tag, f"✅ Retry place SL succeeded: closed position at exchange. Order ID: {res.id}")
+                await self.tele.send_message(f"✅ Retry place SL succeeded: closed position at exchange.",
+                                             self._get_chat_id())
+                return res.id
+            except Exception as ex:
+                self.log.e(self.tag, f"❌ Retry close exchange failed: {ex}")
+                await self.tele.send_message(f"❌ Retry close exchange failed: {ex}", self._get_chat_id())
         return -1
 
     async def cancel_order(self, oid: int):

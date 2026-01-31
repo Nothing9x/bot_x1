@@ -10,12 +10,16 @@ import asyncio
 import json
 import time
 import traceback
+from decimal import Decimal, InvalidOperation
+
+import aiohttp
 import requests
 import websockets
 
 from x1.bot.market.i_market_socket import IMarketSocket
 from x1.bot.model.symbol import Symbol
 from x1.bot.notification.notification_manager import TelegramMessageQueue
+from x1.bot.utils import Utils
 from x1.bot.utils.LoggerWrapper import LoggerWrapper
 from x1.bot.utils.black_list_symbol import BLACK_LIST_SYMBOL
 
@@ -279,10 +283,10 @@ class GateSocket(IMarketSocket):
                     continue
 
                 # Ánh xạ sang các tham số Symbol
-                price_scale = GateSocket._price_scale_from_tick(d.get("order_price_round", "0.0001"))
-                contract_size = float(d.get("quanto_multiplier", 1))
-                max_vol = float(d.get("order_size_max", 100000))
-                max_leverage = int(d.get("leverage_max", 100))
+                price_scale = GateSocket._price_scale_from_tick(d["order_price_round"])  # tick size → precision
+                contract_size = float(d["quanto_multiplier"])  # kích thước hợp đồng
+                max_vol = float(d["order_size_max"])  # khối lượng lệnh tối đa
+                max_leverage = int(d["leverage_max"])  # đòn bẩy tối đa
 
                 # Tạo Symbol object - dùng positional args giống MEXC
                 sym = Symbol(
@@ -303,20 +307,9 @@ class GateSocket(IMarketSocket):
         return symbols
 
     @staticmethod
-    def _price_scale_from_tick(tick_size: str) -> int:
-        """
-        Tính price_scale từ tick_size
-        tick_size "0.01" -> price_scale = 2
-        tick_size "0.0001" -> price_scale = 4
-        """
+    def _price_scale_from_tick(tick: str) -> int:
         try:
-            tick = float(tick_size)
-            if tick >= 1:
-                return 0
-            # Đếm số chữ số sau dấu chấm
-            tick_str = str(tick)
-            if '.' in tick_str:
-                return len(tick_str.split('.')[1].rstrip('0'))
+            dec = Decimal(tick)
+            return abs(dec.as_tuple().exponent)
+        except (InvalidOperation, AttributeError):
             return 0
-        except:
-            return 4  # Default

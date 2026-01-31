@@ -1,3 +1,4 @@
+from x1.bot.common.trade_type import TradeType
 from x1.bot.database.database_models import DirectionEnum
 from x1.bot.model.reposonse.i_position_response import IPositionResponse
 
@@ -13,7 +14,7 @@ class GatePositionResponse(IPositionResponse):
         self.pnl = float(data.get("realised_pnl", 0))
         self.updateTime = int(data.get("time_ms", 0))
         self.realised = float(data.get("realised_pnl", 0))
-        self.positionType = DirectionEnum.LONG if data.get("mode") in ("dual_long", "long") else DirectionEnum.SHORT
+        self.positionType = TradeType.LONG if data.get("mode") in ("dual_long", "long") else TradeType.SHORT
         self.id = data.get("update_id")
         self.state = data.get("size")
         self.symbol = data.get("contract")

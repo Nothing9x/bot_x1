@@ -9,8 +9,8 @@ Script để chạy Pump Bot
 Chạy: python run_bot.py
 """
 
-import sys
 import os
+import sys
 
 # Add project root to Python path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,15 +35,8 @@ async def main():
     print(f"📊 Exchange: {exchange_name}")
     print("=" * 70)
 
-    # Config
-    API_KEY = None  # Nếu muốn trade REAL, điền API key
-    API_SECRET = None  # Nếu muốn trade REAL, điền API secret
-
     print("\n📋 Configuration:")
     print(f"  Exchange: {exchange_name}")
-    print(f"  API Key: {'✅ Set' if API_KEY else '❌ Not set (Backtest only)'}")
-    print(f"  Mode: {'Full System' if API_KEY else 'Backtest Only'}")
-
     if ExchangeConfig.is_gate():
         print(f"  Gate Testnet: {'✅ Yes' if ExchangeConfig.GATE_TESTNET else '❌ No (Mainnet)'}")
 
@@ -51,10 +44,10 @@ async def main():
 
     # Create bot
     try:
-        bot = MexcPumpBot(api_key=API_KEY, api_secret=API_SECRET)
+        bot = MexcPumpBot()
 
         # Start bot
-        await bot.start()
+        await bot.start_pump_bot()
 
     except KeyboardInterrupt:
         print("\n\n👋 Bot stopped by user")

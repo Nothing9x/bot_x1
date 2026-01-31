@@ -17,15 +17,17 @@ import time
 import websockets
 from websockets_proxy import Proxy, proxy_connect
 
+from x1.bot.market.i_market_socket import IMarketSocket
 from x1.bot.model.symbol import Symbol
 from x1.bot.notification.notification_manager import TelegramMessageQueue
 from x1.bot.utils import Utils, constants
 from x1.bot.utils.LoggerWrapper import LoggerWrapper
+from x1.bot.utils.constants import Constants
 
 MEXC_WS_URL = "wss://contract.mexc.com/edge"
 
 
-class MexcSocket:
+class MexcSocket(IMarketSocket):
     def __init__(self, log: LoggerWrapper, proxy, tele_message: TelegramMessageQueue, chat_id):
         self.tag = "MexcSocket"
         self.log = log
@@ -141,7 +143,7 @@ class MexcSocket:
                 data = json.loads(message)
 
                 if data.get("symbol") is None:
-                    if constants.DEBUG_LOG:
+                    if Constants.DEBUG_LOG:
                         self.log.d("MexcSocket", f"⚠️ Invalid data: {data}\n")
                 else:
                     symbol = data["symbol"]

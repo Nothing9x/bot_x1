@@ -35,20 +35,14 @@ class GatePositionSocket(IPositionSocket):
         self.last_message_time = time.time()
         self.ping_task = None
         self.event_task = None
-
-    # ===== Helper để lấy config values =====
-    def _get_api_key(self):
-        return getattr(self.bot, 'api_key', '') or ''
-
-    def _get_api_secret(self):
-        return getattr(self.bot, 'api_secret', '') or ''
-
-    def _get_proxy(self):
-        return getattr(self.bot, 'proxy', '') or ''
+        self.api_key = bot.api_key or ''
+        self.api_secret = bot.api_secret or ''
+        self.proxy = bot.proxy or ''
 
     async def start_position_socket(self):
         self.event_task = asyncio.create_task(self.connect())
-        self.log.d(self.tag, "start position socket done")
+
+        self.log.d(self.tag, f"start position socket done: api_key: {self.api_key}, api_secret: {self.api_secret}")
 
     async def stop_position_socket(self):
         await Utils.stop_task(self.event_task)
@@ -63,7 +57,7 @@ class GatePositionSocket(IPositionSocket):
             enable = True
             while True:
                 try:
-                    proxy = self._get_proxy()
+                    proxy = "" #self._get_proxy()
                     if proxy == "":
                         connector = None
                     else:
@@ -125,8 +119,8 @@ class GatePositionSocket(IPositionSocket):
 
     async def _auth(self):
         current_time = int(time.time())
-        api_secret = self._get_api_secret()
-        api_key = self._get_api_key()
+        api_secret = self.api_secret
+        api_key = self.api_key
 
         sign_msg = f"api\nfutures.login\n\n{current_time}"
         sign = hmac.new(
@@ -150,8 +144,8 @@ class GatePositionSocket(IPositionSocket):
         await self.subscribe()
 
     async def subscribe(self):
-        api_key = self._get_api_key()
-        api_secret = self._get_api_secret()
+        api_key = self.api_key
+        api_secret = self.api_secret
 
         for ch in ("futures.orders", "futures.positions"):
             ts = int(time.time())

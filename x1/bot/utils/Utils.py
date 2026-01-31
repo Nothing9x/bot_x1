@@ -29,3 +29,6 @@ def get_proxies_for_ws(proxy: str):
     if p.startswith(("socks5://", "http://", "https://")):
         return p
     return f"http://{p}"
+
+def fix_negative_zero(x):
+    return 0.0 if x == 0.0 else x

@@ -7,14 +7,19 @@ TradingBot - Bot trading với Reduce TP Strategy
 - ✨ NEW: Support GateTradeClient cho real trading
 """
 
-import asyncio
 import time
 import traceback
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict
 
+from x1.bot.common.trade_type import TradeType
 from x1.bot.database.database_models import BotConfig, DatabaseManager, Order, OrderStatusEnum, DirectionEnum, \
     TradeStatusEnum, Trade, TradeModeEnum
+from x1.bot.exchange.trade.trade_side import TradeSide
+from x1.bot.model.symbol import Symbol
+from x1.bot.notification.notification_manager import TelegramMessageQueue
+from x1.bot.strategy.strategy import Strategy
+from x1.bot.trading.gate_trading_strategy import GateTradingStrategy
 
 
 class TradingBot:
@@ -29,8 +34,8 @@ class TradingBot:
     ✨ Real Trading: Dùng GateTradeClient để vào/ra lệnh thật
     """
 
-    def __init__(self, bot_config: BotConfig, db_manager: DatabaseManager,
-                 log, tele_message, exchange=None, chat_id="",
+    def __init__(self, bot_config: BotConfig, db_manager: DatabaseManager, symbols: list[Symbol],
+                 log, tele_message: TelegramMessageQueue, exchange=None, chat_id="",
                  trade_client=None, position_socket=None):
         """
         Args:
@@ -48,6 +53,9 @@ class TradingBot:
         self.tele_message = tele_message
         self.exchange = exchange  # Deprecated, giữ lại cho backward compatibility
         self.chat_id = chat_id
+        self.symbols = symbols
+        self.bot_config = bot_config
+        self.strategies: Dict[str, GateTradingStrategy] = {}
 
         # ✨ NEW: Real trading clients
         self.trade_client = trade_client  # GateTradeClient
@@ -68,7 +76,7 @@ class TradingBot:
         self.require_breakout = getattr(bot_config, 'require_breakout', False)
         self.min_volume_consistency = getattr(bot_config, 'min_volume_consistency', 0.0)
         self.timeframe = getattr(bot_config, 'timeframe', '1m')
-        self.trade_mode = bot_config.trade_mode
+        self.trade_mode = TradeModeEnum.REAL
         self.is_active = bot_config.is_active
 
         # ✨ NEW: Real bot specific fields
@@ -97,7 +105,7 @@ class TradingBot:
         # ===== REDUCE TP TRACKING =====
         self.trade_reduce_info = {}  # {symbol: {initial_tp, last_reduce_minute}}
 
-    async def start(self):
+    async def start_trading_bot(self):
         """Start bot - khởi động trade client và position socket nếu là real bot"""
         if self.trade_mode == TradeModeEnum.REAL and self.trade_client:
             await self.trade_client.start()
@@ -106,6 +114,33 @@ class TradingBot:
         if self.trade_mode == TradeModeEnum.REAL and self.position_socket:
             await self.position_socket.start_position_socket()
             self.log.i(self.tag, f"✅ Position socket started for {self.bot_name}")
+
+        if self.trade_mode == TradeModeEnum.REAL:
+            for symbol in self.symbols:
+                self.strategies[f"{symbol.symbol}_{TradeSide.OPEN_SHORT}"] = GateTradingStrategy(bot=self.bot_config,
+                                                           log=self.log,
+                                                           trade_client=self.trade_client,
+                                                           strategy=self.init_strategy(symbol, TradeType.SHORT),
+                                                           telegramMessage=self.tele_message)
+                self.strategies[f"{symbol.symbol}_{TradeSide.OPEN_LONG}"] = GateTradingStrategy(bot=self.bot_config,
+                                                           log=self.log,
+                                                           trade_client=self.trade_client,
+                                                           strategy=self.init_strategy(symbol, TradeType.LONG),
+                                                           telegramMessage=self.tele_message)
+            self.log.i(self.tag, f"✅ Created strategies completed {self.bot_name}")
+
+    def init_strategy(self, symbol: Symbol, trade_type: int):
+        return Strategy(symbol=symbol.symbol,
+                        isRunning=True,
+                        tradeType=trade_type,
+                        interval=self.timeframe,
+                        oc=2.5,
+                        takeProfit=40,
+                        amount=5,
+                        extend=50,
+                        stop_loss=10,
+                        reduceTp=5,
+                        info=symbol)
 
     async def stop(self):
         """Stop bot - dừng trade client và position socket"""
@@ -192,11 +227,11 @@ class TradingBot:
             if not self.should_enter(signal):
                 return
 
-            if symbol in self.active_trades:
-                return
-
-            if symbol in self.pending_orders:
-                return
+            # if symbol in self.active_trades:
+            #     return
+            #
+            # if symbol in self.pending_orders:
+            #     return
 
             await self.enter_position(signal)
 
@@ -243,8 +278,8 @@ class TradingBot:
             trade_id = trade.id
             session.close()
 
-            # Track active trade
-            self.active_trades[symbol] = trade_id
+            # # Track active trade
+            # self.active_trades[symbol] = trade_id
 
             # ===== REDUCE TP: Lưu initial TP =====
             self.trade_reduce_info[symbol] = {
@@ -327,13 +362,10 @@ class TradingBot:
         ✨ Place lệnh THẬT qua GateTradeClient
         """
         try:
-            if not self.trade_client:
-                self.log.w(self.tag, f"⚠️ No trade client - skipping real order for {symbol}")
-                await self.cancel_trade(trade_id, "No trade client configured")
-                return
-
-            # Import TradeSide
-            from x1.bot.exchange.trade.trade_side import TradeSide
+            # if not self.trade_client:
+            #     self.log.w(self.tag, f"⚠️ No trade client - skipping real order for {symbol}")
+            #     await self.cancel_trade(trade_id, "No trade client configured")
+            #     return
 
             # ✨ Convert symbol format: BTCUSDT -> BTC_USDT (Gate.io format)
             gate_symbol = self._convert_to_gate_symbol(symbol)
@@ -347,49 +379,52 @@ class TradingBot:
             # Calculate quantity in contracts (Gate.io uses contracts, not coins)
             qty_contracts = int(quantity)  # Hoặc tính toán dựa trên contract size
 
-            self.log.i(self.tag, f"📤 Placing REAL order: {gate_symbol} qty={qty_contracts} side={side}")
+            self.log.i(self.tag, f"📤 Placing REAL order: {gate_symbol} qty={qty_contracts} side={side}, key {gate_symbol}_{side}")
+            strategy_key = f"{gate_symbol}_{side}"
+            await self.strategies[strategy_key].open_order(entry_price=price, take_profit=take_profit, stop_loss=stop_loss)
 
             # Place entry order với TP/SL
-            order_id = await self.trade_client.send_order(
-                orderId=-1,  # -1 = new order
-                symbol=gate_symbol,  # ✨ Dùng Gate.io format
-                price=0,  # 0 = market order
-                quantity=qty_contracts,
-                side=side,
-                leverage=self.leverage,
-                take_profit=take_profit,
-                stop_loss=stop_loss,
-                tag=f"Entry-{self.bot_name}"
-            )
-
-            if order_id and order_id > 0:
-                # Track order
-                self.exchange_orders[symbol] = {
-                    'entry_order_id': order_id,
-                    'trade_id': trade_id,
-                    'gate_symbol': gate_symbol,  # ✨ Lưu gate symbol
-                }
-
-                # Update database
-                session = self.db_manager.get_session()
-                order = Order(
-                    trade_id=trade_id,
-                    exchange_order_id=str(order_id),
-                    symbol=symbol,
-                    side='BUY' if self.direction == DirectionEnum.LONG else 'SELL',
-                    order_type='MARKET',
-                    quantity=qty_contracts,
-                    status=OrderStatusEnum.FILLED,
-                    filled_at=datetime.now()
-                )
-                session.add(order)
-                session.commit()
-                session.close()
-
-                self.log.i(self.tag, f"✅ REAL order placed: {order_id}")
-            else:
-                self.log.e(self.tag, f"❌ REAL order failed: {order_id}")
-                await self.cancel_trade(trade_id, f"Order failed: {order_id}")
+            # order_id = await self.trade_client.send_order(
+            #     orderId=-1,  # -1 = new order
+            #     symbol=gate_symbol,  # ✨ Dùng Gate.io format
+            #     price=price,  # 0 = market order
+            #     quantity=qty_contracts,
+            #     side=side,
+            #     leverage=self.leverage,
+            #     take_profit=take_profit,
+            #     stop_loss=stop_loss,
+            #     ps=price_scale,
+            #     tag=f"Entry-{self.bot_name}"
+            # )
+            #
+            # if order_id and order_id > 0:
+            #     # Track order
+            #     self.exchange_orders[symbol] = {
+            #         'entry_order_id': order_id,
+            #         'trade_id': trade_id,
+            #         'gate_symbol': gate_symbol,  # ✨ Lưu gate symbol
+            #     }
+            #
+            #     # Update database
+            #     session = self.db_manager.get_session()
+            #     order = Order(
+            #         trade_id=trade_id,
+            #         exchange_order_id=str(order_id),
+            #         symbol=symbol,
+            #         side='BUY' if self.direction == DirectionEnum.LONG else 'SELL',
+            #         order_type='MARKET',
+            #         quantity=qty_contracts,
+            #         status=OrderStatusEnum.FILLED,
+            #         filled_at=datetime.now()
+            #     )
+            #     session.add(order)
+            #     session.commit()
+            #     session.close()
+            #
+            #     self.log.i(self.tag, f"✅ REAL order placed: {order_id}")
+            # else:
+            #     self.log.e(self.tag, f"❌ REAL order failed: {order_id}")
+            #     await self.cancel_trade(trade_id, f"Order failed: {order_id}")
 
         except Exception as e:
             self.log.e(self.tag, f"Error placing real order: {e}\n{traceback.format_exc()}")
@@ -413,30 +448,38 @@ class TradingBot:
         ✨ NEW: Callback từ GatePositionSocket khi có order/position update
         """
         try:
-            if symbol not in self.active_trades:
-                return
+            # if symbol not in self.active_trades:
+            #     return
 
-            trade_id = self.active_trades[symbol]
+            short_strategy = self.strategies.get(f"{symbol}_{TradeSide.OPEN_SHORT}")
+            if short_strategy:
+                await short_strategy.on_position_update(order_response, position_response)
 
-            if order_response:
-                # Order update
-                status = order_response.status
-                self.log.i(self.tag, f"📡 Order update for {symbol}: {status}")
+            long_strategy = self.strategies.get(f"{symbol}_{TradeSide.OPEN_LONG}")
+            if long_strategy:
+                await long_strategy.on_position_update(order_response, position_response)
 
-                if status == 'finished':
-                    # Order filled - có thể là TP hoặc SL
-                    text = getattr(order_response, 'text', '')
-                    if 'tp' in text.lower():
-                        await self._handle_real_exit(symbol, trade_id, 'TP')
-                    elif 'sl' in text.lower():
-                        await self._handle_real_exit(symbol, trade_id, 'SL')
-
-            if position_response:
-                # Position update
-                size = getattr(position_response, 'size', 0)
-                if size == 0:
-                    # Position closed
-                    self.log.i(self.tag, f"📡 Position closed for {symbol}")
+            # trade_id = self.active_trades[symbol]
+            #
+            # if order_response:
+            #     # Order update
+            #     status = order_response.status
+            #     self.log.i(self.tag, f"📡 Order update for {symbol}: {status}")
+            #
+            #     if status == 'finished':
+            #         # Order filled - có thể là TP hoặc SL
+            #         text = getattr(order_response, 'text', '')
+            #         if 'tp' in text.lower():
+            #             await self._handle_real_exit(symbol, trade_id, 'TP')
+            #         elif 'sl' in text.lower():
+            #             await self._handle_real_exit(symbol, trade_id, 'SL')
+            #
+            # if position_response:
+            #     # Position update
+            #     size = getattr(position_response, 'size', 0)
+            #     if size == 0:
+            #         # Position closed
+            #         self.log.i(self.tag, f"📡 Position closed for {symbol}")
 
         except Exception as e:
             self.log.e(self.tag, f"Error handling position update: {e}")
@@ -531,8 +574,8 @@ class TradingBot:
                     session.commit()
 
                     # Update TP on exchange
-                    if self.trade_client:
-                        await self._update_exchange_tp(symbol, trade, new_tp)
+                    # if self.trade_client:
+                    #     await self._update_exchange_tp(symbol, trade, new_tp)
 
                     self.log.i(self.tag, f"📉 Reduced TP for {symbol}: ${old_tp:.6f} → ${new_tp:.6f}")
 

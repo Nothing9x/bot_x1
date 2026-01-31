@@ -1,3 +1,6 @@
-
-
-DEBUG_LOG = False
+class Constants:
+    REQUEST_TIME_OUT = 10
+    TIME_UPDATE_TP_SL = 60
+    DEBUG_LOG = False
+    DEBUG_CHAT = True
+    FREQUENCY_CHECK_ASSET = 900

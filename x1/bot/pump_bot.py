@@ -7,23 +7,21 @@ Main bot với Backtest + Production Trading
 """
 
 import asyncio
+import json
 import time
 import traceback
 from datetime import datetime
 from typing import List, Dict
-import json
-
-import requests
 
 from x1.bot.ai.pump_detector import PumpDetector
 from x1.bot.ai.strategy_manager import StrategyManager
-from x1.bot.config.exchange_config import ExchangeConfig, ExchangeType
+from x1.bot.config.exchange_config import ExchangeConfig
+from x1.bot.database.database_models import DatabaseManager
 from x1.bot.market.socket_factory import SocketFactory
 from x1.bot.model.symbol import Symbol
 from x1.bot.notification.notification_manager import TelegramMessageQueue
-from x1.bot.utils import Utils
+from x1.bot.trading.bot_manager import BotManager
 from x1.bot.utils.Log import Log
-from x1.bot.utils.black_list_symbol import BLACK_LIST_SYMBOL
 
 # ✨ THÊM IMPORT - PnL Tracking
 try:
@@ -48,7 +46,7 @@ class MexcPumpBot:
     - Hỗ trợ cả MEXC và Gate.io thông qua BotConfig
     """
 
-    def __init__(self, api_key: str = None, api_secret: str = None, proxy=None):
+    def __init__(self, proxy=None):
 
         self.db_manager = None
         self.bot_manager = None
@@ -128,19 +126,18 @@ class MexcPumpBot:
 
             # Initialize Database & BotManager
             try:
-                from x1.bot.database.database_models import DatabaseManager
-                from x1.bot.trading.bot_manager import BotManager
-
                 self.db_manager = DatabaseManager('sqlite:///trading_bot.db')
                 self.db_manager.create_tables()
                 self.log.i(self.tag, "✅ Database initialized")
 
                 self.bot_manager = BotManager(
-                    self.db_manager,
-                    self.strategy_manager,
-                    self.log,
-                    self.tele_message,
-                    None, self.chat_id
+                    db_manager=self.db_manager,
+                    strategy_manager=self.strategy_manager,
+                    log=self.log,
+                    tele_message=self.tele_message,
+                    symbols=self.symbols,
+                    exchange=None,
+                    chat_id=self.chat_id
                 )
 
                 await self.bot_manager.initialize()
@@ -301,7 +298,7 @@ class MexcPumpBot:
         except Exception as e:
             self.log.e(self.tag, f"Error sending test signal: {e}")
 
-    async def start(self):
+    async def start_pump_bot(self):
         """Start bot"""
         try:
             # Start Telegram
@@ -465,7 +462,7 @@ class MexcPumpBot:
             except Exception as e:
                 self.log.e(self.tag, f"Error in status monitor: {e}")
 
-    async def get_best_strategy(self) -> Dict:
+    async def get_best_strategy(self) -> Dict | None:
         """Lấy strategy tốt nhất hiện tại"""
         try:
             self.strategy_manager.calculate_rankings()
@@ -558,7 +555,7 @@ async def main():
     bot = MexcPumpBot()
 
     # Start bot
-    await bot.start()
+    await bot.start_pump_bot()
 
 
 if __name__ == "__main__":
